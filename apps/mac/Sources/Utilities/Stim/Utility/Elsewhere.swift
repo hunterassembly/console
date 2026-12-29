@@ -6,6 +6,7 @@ import IOKit.pwr_mgt
 struct Elsewhere: Equatable, Sendable {
     /// Another process keeping the display awake, such as `caffeinate -d`, a video call or a playing video.
     var display: Holder?
+    var system: Holder?
     /// Sleep turned off system-wide (`pmset disablesleep 1`) by something other than Stim+, so the Mac stays
     /// awake with the lid closed.
     var sleepDisabled = false
@@ -13,34 +14,44 @@ struct Elsewhere: Equatable, Sendable {
     struct Holder: Equatable, Sendable {
         let pid: pid_t
         let name: String
-        /// `caffeinate` exists only to keep the Mac awake, so stopping it is what turning Stim off means.
-        var isCaffeinate: Bool { name == "caffeinate" }
     }
 
     static func read() -> Elsewhere {
-        Elsewhere(display: displayHolder(), sleepDisabled: isSleepDisabled())
+        let disabled = isSleepDisabled()
+        var raw: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
+            let byProcess = raw?.takeRetainedValue() as? [NSNumber: [[String: Any]]]
+        else { return Elsewhere(sleepDisabled: disabled) }
+        var result = holders(in: byProcess, excluding: ProcessInfo.processInfo.processIdentifier, lookup: name)
+        result.sleepDisabled = disabled
+        return result
+    }
+
+    static func holders(
+        in byProcess: [NSNumber: [[String: Any]]], excluding own: pid_t,
+        lookup: (pid_t) -> String
+    ) -> Elsewhere {
+        var result = Elsewhere()
+        for pid in byProcess.keys.sorted(by: { $0.int32Value < $1.int32Value }) where pid.int32Value != own {
+            for assertion in byProcess[pid] ?? [] {
+                guard let type = assertion[kIOPMAssertionTypeKey] as? String,
+                    (assertion[kIOPMAssertionLevelKey] as? Int ?? kIOPMAssertionLevelOn) == kIOPMAssertionLevelOn
+                else { continue }
+                if displayTypes.contains(type), result.display == nil {
+                    result.display = Holder(pid: pid.int32Value, name: lookup(pid.int32Value))
+                } else if type == kIOPMAssertionTypePreventUserIdleSystemSleep, result.system == nil {
+                    // powerd holds the system awake whenever the display is on, including while reading this card.
+                    let name = lookup(pid.int32Value)
+                    if name != "powerd" { result.system = Holder(pid: pid.int32Value, name: name) }
+                }
+            }
+        }
+        return result
     }
 
     private static let displayTypes: Set<String> = [
         kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionTypeNoDisplaySleep,
     ]
-
-    private static func displayHolder() -> Holder? {
-        var raw: Unmanaged<CFDictionary>?
-        guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
-            let byProcess = raw?.takeRetainedValue() as? [NSNumber: [[String: Any]]]
-        else { return nil }
-        let own = ProcessInfo.processInfo.processIdentifier
-        // Only holds that are on (one can stay listed after timing out), and the same app each time when several do.
-        let pid = byProcess.filter { pid, assertions in
-            pid.int32Value != own
-                && assertions.contains {
-                    displayTypes.contains($0[kIOPMAssertionTypeKey] as? String ?? "")
-                        && ($0[kIOPMAssertionLevelKey] as? Int).map { $0 == kIOPMAssertionLevelOn } ?? true
-                }
-        }.keys.map(\.int32Value).min()
-        return pid.map { Holder(pid: $0, name: name(of: $0)) }
-    }
 
     /// The power manager's own flag, the one `pmset -g` prints as SleepDisabled.
     static func isSleepDisabled() -> Bool {

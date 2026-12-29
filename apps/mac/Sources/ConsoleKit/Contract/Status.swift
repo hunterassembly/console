@@ -6,6 +6,8 @@ public struct Status: Equatable, Sendable {
     /// Read by VoiceOver after "Console", such as "Stim is on".
     public let label: String
 
+    public var countdown: String?
+
     public enum Tone: Sendable { case on, strong }
 
     public init(icon: Icon, label: String, tone: Tone = .on) {

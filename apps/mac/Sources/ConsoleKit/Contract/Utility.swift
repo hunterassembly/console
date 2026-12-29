@@ -10,6 +10,7 @@ public protocol Utility: AnyObject {
     var meters: [Meter] { get }
     /// Switches, shown as rows on one card per section.
     var cards: [Card] { get }
+    var settings: [UtilitySetting] { get }
     /// Read-only lists shown under the cards.
     var rankings: [Ranking] { get }
     /// Status or problems that need the user, shown under the cards.
@@ -34,6 +35,7 @@ public protocol Utility: AnyObject {
 public extension Utility {
     var meters: [Meter] { [] }
     var cards: [Card] { [] }
+    var settings: [UtilitySetting] { [] }
     var rankings: [Ranking] { [] }
     var notices: [Notice] { [] }
     var status: Status? { nil }

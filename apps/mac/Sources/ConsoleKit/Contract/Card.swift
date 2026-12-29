@@ -9,6 +9,8 @@ public struct Card: Identifiable {
     public let toggle: @MainActor () -> Void
     /// More ways to switch it on, offered when the card is right-clicked, such as for an hour.
     public var options: [Action] = []
+    /// Built when the context menu opens, so live choices stay current.
+    public var optionGroup: (title: String, choices: @MainActor () -> [Action])?
     /// Turning it on closes the panel, for a change that can't be seen while the panel is open.
     public var closesPanel = false
     /// The other app that has it on, which only that app can turn off.

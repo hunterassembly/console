@@ -94,7 +94,7 @@ struct Root: View {
                         ?? [])
             }
         } else {
-            SettingsPage(login: login, updater: updater, hotkey: hotkey)
+            SettingsPage(login: login, updater: updater, hotkey: hotkey, utilities: utilities)
         }
     }
 

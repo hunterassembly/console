@@ -21,12 +21,22 @@ struct MenuBarIcon: View {
         let badge = Theme.Size.menuBarBadge
         let gap = Theme.Size.menuBarGap
         let logo = Icon.logo.image(size: size)
-        let image = NSImage(size: NSSize(width: size + Theme.Size.menuBarOverhang, height: size), flipped: false) {
+        // MenuBarExtra takes an image for the label. Keep the badge in its usual position beside the time.
+        let time = status?.countdown.map {
+            NSAttributedString(
+                string: $0, attributes: [.font: Theme.Typeface.countdown, .foregroundColor: NSColor.labelColor])
+        }
+        let width = size + Theme.Size.menuBarOverhang
+        let extra = time.map { ceil($0.size().width) + Theme.Space.tight } ?? 0
+        let image = NSImage(size: NSSize(width: width + extra, height: size), flipped: false) {
             bounds in
             tinted(logo, .labelColor).draw(in: NSRect(x: 0, y: 0, width: size, height: size))
             guard let status else { return true }
             let mark = status.icon.image(size: badge)
-            let spot = NSRect(x: bounds.maxX - badge, y: bounds.maxY - badge, width: badge, height: badge)
+            if let time {
+                time.draw(at: NSPoint(x: width + Theme.Space.tight, y: floor((size - time.size().height) / 2)))
+            }
+            let spot = NSRect(x: width - badge, y: bounds.maxY - badge, width: badge, height: badge)
             // The gap: the badge's shape, cut out in a ring of small offsets around it, so the menu bar shows through.
             // `draw(in:)` alone always paints; the operation has to go with each draw.
             for step in 0..<16 {

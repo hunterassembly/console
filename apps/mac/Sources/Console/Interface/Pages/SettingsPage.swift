@@ -8,6 +8,7 @@ struct SettingsPage: View {
     let login: Login
     let updater: Updater
     let hotkey: Hotkey
+    let utilities: [any Utility]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.section) {
@@ -19,6 +20,9 @@ struct SettingsPage: View {
                 }
                 ForEach(login.notices) { NoticeRow(notice: $0) }
                 if Updater.needsMove { NoticeRow(notice: Notice("Move Console to Applications to get updates")) }
+            }
+            ForEach(utilities.indices, id: \.self) { index in
+                UtilitySettings(utility: utilities[index])
             }
             PanelSection(title: "Theming", icon: .colorPalette) {
                 RowCard {

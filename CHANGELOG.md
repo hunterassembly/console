@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Stim timers, app & transfer sessions, display sleep & a battery cutoff
+
 ## 1.6.0
 
 - Improved scrolling, the slide back from settings & memory use, by [Satyamaaan](https://github.com/Satyamaaan)

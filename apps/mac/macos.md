@@ -43,6 +43,13 @@ Behavior we learned the hard way. Read the part you're changing, and add what yo
 - **Both sides check the other's signature:** same team, exact identifier. Only on or off crosses between them
 - **Off means confirmed.** If the helper can't be reached, the power manager's `SleepDisabled` flag decides
 
+Right-click either card for a timer, running app or transfer. The [Power controls](../../assets/stim.png) show a timed session above its settings. The menu bar countdown is optional.
+
+- **System sleep and display sleep are separate.** Keep the system assertion throughout a session. Add or release just the display assertion as the preference changes
+- **An app can have several instances.** Observe the running apps by bundle identifier until the last instance quits
+- **Watch the destination.** Directory changes alone miss writes to open files. Every five seconds, compare sizes, modification dates and file identities under the selected paths. A minute without changes ends the session, including a stalled transfer. Pick a specific folder to avoid unrelated writes and large scans
+- **Both modes stop at the battery cutoff** while discharging. The default is 10%
+
 ## Protection Override
 
 - **There are two indicators:** a Live Activity, and a menu bar icon macOS falls back to when that's hidden

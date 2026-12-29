@@ -21,13 +21,14 @@ public final class Switch {
     private enum State: String { case off, waiting, on }
 
     private let key: String
+    private let defaults: UserDefaults
     private let turnOn: Change
     private let turnOff: Change
     private let abandon: Change
     private let resume: Change
     private let read: (@MainActor () async -> Bool)?
     private let access: PermissionRequest?
-    private var state: State { didSet { UserDefaults.standard.set(state.rawValue, forKey: key) } }
+    private var state: State { didSet { defaults.set(state.rawValue, forKey: key) } }
     /// Where a change under way is heading, so the switch moves at once.
     private var target: Bool?
     private var error: String?
@@ -40,6 +41,7 @@ public final class Switch {
     /// - Parameters:
     ///   - id: Names the saved state; never change it once released.
     ///   - startsOn: Whether it's on until the user says otherwise.
+    ///   - defaults: Where to remember the setting, isolated in tests.
     ///   - permission: What the changes may need. Any of them throws `PermissionNeeded` when it does, and it's
     ///     asked for, then tried again.
     ///   - turnOn, turnOff: Make the change, or throw a `Problem` saying what went wrong; the switch then stays as
@@ -48,10 +50,12 @@ public final class Switch {
     ///   - resume: Runs at launch when it was left on, for anything that has to run while Console does.
     ///   - read: What macOS has now, for settings that can change outside Console.
     public init(
-        id: String, startsOn: Bool = false, permission: Permission? = nil, turnOn: @escaping Change,
+        id: String, startsOn: Bool = false, defaults: UserDefaults = .standard, permission: Permission? = nil,
+        turnOn: @escaping Change,
         turnOff: @escaping Change,
         abandon: @escaping Change = {}, resume: @escaping Change = {}, read: (@MainActor () async -> Bool)? = nil
     ) {
+        self.defaults = defaults
         key = "switch.\(id)"
         self.turnOn = turnOn
         self.turnOff = turnOff
@@ -59,7 +63,7 @@ public final class Switch {
         self.resume = resume
         self.read = read
         access = permission.map(PermissionRequest.init)
-        state = UserDefaults.standard.string(forKey: key).flatMap(State.init) ?? (startsOn ? .on : .off)
+        state = defaults.string(forKey: key).flatMap(State.init) ?? (startsOn ? .on : .off)
         switch state {
         case .off: break
         case .waiting: access?.wait(then: start)
