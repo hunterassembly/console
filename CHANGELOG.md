@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added Stim timers, app & transfer sessions, display sleep & a battery cutoff
+- Added Stim timers, app & download sessions, display sleep & a battery cutoff
 
 ## 1.6.0
 

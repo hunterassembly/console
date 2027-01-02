@@ -33,6 +33,8 @@ extension Stim: Utility {
         ]
     }
 
+    public var isIdle: Bool { session == nil && !busy && !access.isWaiting }
+
     public var status: Status? {
         guard let session else { return nil }
         let time = countdown.isOn ? remaining : nil
@@ -64,7 +66,7 @@ extension Stim: Utility {
                 Task { await select(mode, for: .seconds(minutes * 60)) }
             })
         options.append(
-            Action("While transferring files…") { [self] in
+            Action("Until downloads finish…") { [self] in
                 guard let urls = SessionPrompt.destinations(), !urls.isEmpty else { return }
                 Task { await select(mode, end: .transferComplete(urls)) }
             })
@@ -96,7 +98,7 @@ extension Stim: Utility {
 
     /// Never put private destination paths into launch arguments or restart a bounded session as indefinite.
     public var resumption: String? {
-        guard let session else { return nil }
+        guard let session, !stopPending else { return nil }
         let name = session.allowClosedLid ? "plus" : "stim"
         switch session.end {
         case .manual: return name
@@ -133,13 +135,14 @@ extension Stim: Utility {
     public func panelDidOpen() { watchElsewhere() }
     public func panelDidClose() { stopWatchingElsewhere() }
 
-    private var displayElsewhere: Elsewhere.Holder? { mode == .off ? elsewhere.display : nil }
+    private var displayElsewhere: Elsewhere.Holder? { mode == .off && display.isOn ? elsewhere.display : nil }
     private var sleepDisabledElsewhere: Bool { mode != .plus && !restorationPending && elsewhere.sleepDisabled }
 
     private var sessionDetail: String? {
-        switch session?.end {
+        if stopPending { return "Switch off to retry" }
+        return switch session?.end {
         case .applicationExit(_, let name): "While \(name) runs"
-        case .transferComplete: "Transferring files"
+        case .transferComplete: "Watching downloads"
         case .deadline: remaining.map { "\($0) left" }
         default: nil
         }
@@ -158,6 +161,8 @@ extension Stim: Utility {
             guard own || elsewhere == nil else { return }
             Task { await select(own ? (mode == .plus ? .stim : .off) : mode) }
         }
+        card.holder = own ? nil : elsewhere
+        guard !stopPending else { return card }
         card.options = options(mode)
         card.optionGroup = (
             "While an app runs",
@@ -169,7 +174,6 @@ extension Stim: Utility {
                 }
             }
         )
-        card.holder = own ? nil : elsewhere
         return card
     }
 }

@@ -32,7 +32,8 @@ enum SessionPrompt {
         NSApp.activate()
         let panel = NSOpenPanel()
         panel.message =
-            "Choose files or folders being written. Stim ends after \(TransferWatch.idleSeconds) seconds without changes."
+            "Choose downloads or folders. Stim ends after \(TransferWatch.idleSeconds) seconds without changes. "
+            + "Selected .download, .crdownload & .part files must also be renamed or removed."
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true

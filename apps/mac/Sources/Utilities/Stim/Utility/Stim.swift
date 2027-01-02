@@ -15,7 +15,9 @@ public final class Stim {
     var endsAt: Date? { session?.deadline }
     private(set) var remaining: String?
     private var pending: (@MainActor () async -> Void)?
-    private(set) var busy = false
+    private var transition: Task<Void, Never>?
+    var busy: Bool { transition != nil }
+    private(set) var stopPending = false
     private(set) var restorationPending = false
     var error: String?
     private var assertions: [String: IOPMAssertionID] = [:]
@@ -28,7 +30,6 @@ public final class Stim {
     private let releaseAssertion: (IOPMAssertionID) throws -> Void
     /// What the power manager says, the final word on whether sleep is back on when the helper can't be asked.
     private let isSleepDisabled: () -> Bool
-    private var generation = 0
     private var quitting = false
     private let battery: Battery?
     private let level: () -> Int?
@@ -86,7 +87,7 @@ public final class Stim {
         self.releaseAssertion = releaseAssertion
         // The helper ended on its own. It turns sleep back on as it goes; Stim's own hold stays, so Stim stays on.
         helper.onDisconnect = { [weak self] in
-            guard let self, self.mode == .plus else { return }
+            guard let self, self.mode == .plus, !self.stopPending else { return }
             if self.isSleepDisabled() {
                 self.restorationPending = true
                 self.error = "Stim+ quit. Switch it off to let your Mac sleep again"
@@ -131,6 +132,7 @@ public final class Stim {
 
     /// Replacing the end condition is independent of changing the lid or display policy.
     func keepOn() {
+        guard !busy, !stopPending, !quitting else { return }
         cancelApproval()
         session?.end = .manual
         cancelWatch()
@@ -214,17 +216,35 @@ public final class Stim {
         watching = nil
     }
 
-    /// A relative timer starts only once macOS has granted access. A lid-only change keeps the running deadline.
     func select(_ next: Mode, end: AwakeSession.EndCondition? = nil, for duration: Duration? = nil) async {
         guard !quitting, !busy || next == .off else { return }
         guard next != .plus || !restorationPending else { return }
+        await change(to: stopPending ? .off : next, end: end, duration: duration)
+    }
+
+    /// A helper start already sent over XPC can succeed after cancellation. Let it finish before sending stop.
+    private func change(to next: Mode, end: AwakeSession.EndCondition? = nil, duration: Duration? = nil) async {
         cancelApproval()
-        generation += 1
-        let request = generation
-        busy = true
-        defer { if request == generation { busy = false } }
-        error = nil
-        if next == .off { _ = await stop(); return }
+        let previous = transition
+        previous?.cancel()
+        if next == .off { cancelWatch() }
+        let task = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            error = nil
+            if next == .off {
+                await stop()
+            } else {
+                await start(next, end: end, duration: duration)
+            }
+            if !Task.isCancelled { transition = nil }
+        }
+        transition = task
+        await task.value
+    }
+
+    /// A relative timer starts only once macOS has granted access. A lid-only change keeps the running deadline.
+    private func start(_ next: Mode, end: AwakeSession.EndCondition?, duration: Duration?) async {
         if let level = level(), level <= cutoff {
             if await stop() { error = "Stim turned off at \(level)% battery" }
             return
@@ -232,7 +252,7 @@ public final class Stim {
         do {
             if next == .plus, mode != .plus {
                 let ready = try await helper.prepare()
-                guard request == generation else { return }
+                guard !Task.isCancelled else { return }
                 if !ready {
                     pending = { [weak self] in await self?.select(next, end: end, for: duration) }
                     return access.ask(then: turnOnPlus)
@@ -244,7 +264,7 @@ public final class Stim {
                 return
             }
             if mode == .plus, next == .stim {
-                guard await stopPlus(), request == generation else { return }
+                guard await stopPlus(), !Task.isCancelled else { return }
                 session?.allowClosedLid = false
             }
             let wasOff = session == nil
@@ -257,7 +277,7 @@ public final class Stim {
                 session?.allowClosedLid = true
                 try await helper.start()
             }
-            guard request == generation, !quitting else { return }
+            guard !Task.isCancelled else { return }
             restorationPending = false
             if let duration {
                 session?.end = .deadline(Date.now.addingTimeInterval(duration / .seconds(1)))
@@ -267,7 +287,7 @@ public final class Stim {
             if wasOff || end != nil || duration != nil { watchEnd() }
             guardBattery()
         } catch {
-            guard request == generation else { return }
+            guard !Task.isCancelled else { return }
             let startError = Problem.text(for: error, or: "Couldn’t keep your Mac awake. Try again")
             if await stop() { self.error = startError }
         }
@@ -281,7 +301,7 @@ public final class Stim {
     func turnOnPlus() async { await pending?() }
 
     private func updateDisplay(_ enabled: Bool) throws {
-        guard !busy else { throw Problem("Stim is switching. Try again") }
+        guard !busy, !stopPending else { throw Problem("Stim is switching. Try again") }
         guard session != nil else { return }
         if enabled, assertions[Self.display] == nil {
             assertions[Self.display] = try createAssertion(Self.display)
@@ -294,9 +314,9 @@ public final class Stim {
 
     /// Ends everything: Stim+ first, so the Mac stays awake until sleep is back on, then Stim's own hold.
     @discardableResult private func stop() async -> Bool {
-        guard await stopPlus() else { return false }
-        session?.allowClosedLid = false
         cancelWatch()
+        let restored = await stopPlus()
+        // A failed helper request must never strand our independent IOKit assertions.
         for (type, id) in assertions {
             do {
                 try releaseAssertion(id)
@@ -305,12 +325,12 @@ public final class Stim {
                 self.error = "Couldn’t let your Mac sleep. Switch Stim off to retry"
             }
         }
-        if assertions.isEmpty {
-            session = nil
-            return true
-        }
-        session = AwakeSession(end: .manual, keepDisplayAwake: assertions[Self.display] != nil, allowClosedLid: false)
-        return false
+        stopPending = !restored || !assertions.isEmpty
+        session =
+            stopPending
+            ? AwakeSession(end: .manual, keepDisplayAwake: assertions[Self.display] != nil, allowClosedLid: !restored)
+            : nil
+        return !stopPending
     }
 
     /// Turns sleep back on. When the helper can't be reached (it was turned off in Login Items, or Console moved),
@@ -335,12 +355,8 @@ public final class Stim {
     /// Ends any session before quit. Throws when sleep restoration can't be confirmed, which cancels the quit.
     public func shutdown() async throws {
         quitting = true
-        cancelApproval()
-        generation += 1  // Late start replies may never restart a session during quit.
-        busy = true
-        let restored = await stop()
-        busy = false
-        guard !restored else { return }
+        await change(to: .off)
+        guard stopPending else { return }
         quitting = false
         throw NSError(
             domain: "Stim", code: 1,

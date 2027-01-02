@@ -18,9 +18,14 @@ struct StimTests {
         }
         var isRunning = false
         var isReachable = true
+        var delayStart = false
+        var startReply: CheckedContinuation<Void, Never>?
 
         func prepare() async throws -> Bool { approved.withLock { $0 } }
-        func start() async throws { isRunning = true }
+        func start() async throws {
+            if delayStart { await withCheckedContinuation { startReply = $0 } }
+            isRunning = true
+        }
         func stop() async throws {
             guard isReachable else { throw Problem("Stim+ didn’t answer") }
             isRunning = false
@@ -35,6 +40,8 @@ struct StimTests {
         var level: Int?
         var apps: [String] = []
         var failDisplay = false
+        var failRelease: IOPMAssertionID?
+        var released: [IOPMAssertionID] = []
     }
 
     private let helper = Helper()
@@ -61,8 +68,11 @@ struct StimTests {
                 power.types[power.next] = type
                 return power.next
             },
-            releaseAssertion: {
-                power.held.remove($0); power.types[$0] = nil
+            releaseAssertion: { id in
+                if id == power.failRelease { throw Problem("Release failed") }
+                power.released.append(id)
+                power.held.remove(id)
+                power.types[id] = nil
             },
             isSleepDisabled: { power.sleepDisabled }, level: { power.level }, defaults: preferences.store,
             runningIDs: { power.apps }, readHolders: { elsewhere },
@@ -110,14 +120,56 @@ struct StimTests {
     }
 
     /// Sleep is still off and the helper can't say otherwise: Stim+ stays on and quitting waits.
-    @Test func sleepStillOffKeepsStimPlusOn() async {
+    @Test func sleepStillOffKeepsStimPlusOn() async throws {
         let stim = stim()
         await stim.select(.plus)
         helper.isReachable = false
         power.sleepDisabled = true
         await stim.select(.off)
         #expect(cards(stim) == [true, true])
+        #expect(power.held.isEmpty)
+        #expect(stim.resumption == nil)
         await #expect(throws: (any Error).self) { try await stim.shutdown() }
+        helper.isReachable = true
+        stim.cards[1].toggle()
+        try await settle { stim.mode == .off }
+        #expect(!helper.isRunning && power.released.count == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationWaitsForALateHelperStart(quitting: Bool) async throws {
+        let stim = stim()
+        helper.delayStart = true
+        let start = Task { await stim.select(.plus, for: .seconds(60)) }
+        try await settle { helper.startReply != nil }
+        let held = power.held
+        #expect(held.count == 2)
+        // The reply is already in flight when the stop begins.
+        Task { helper.startReply?.resume() }
+        if quitting {
+            try await stim.shutdown()
+            await stim.select(.stim)
+        } else {
+            await stim.select(.off)
+        }
+        await start.value
+        #expect(stim.isIdle && !helper.isRunning)
+        #expect(power.held.isEmpty && power.released.sorted() == held.sorted())
+    }
+
+    @Test func failedReleaseBlocksQuitAndRetriesOnlyTheRemainingAssertion() async throws {
+        let stim = stim()
+        await stim.select(.stim, for: .seconds(60))
+        let held = power.held
+        let display = try #require(power.types.first { $0.value == kIOPMAssertionTypePreventUserIdleDisplaySleep }?.key)
+        power.failRelease = display
+        await #expect(throws: (any Error).self) { try await stim.shutdown() }
+        #expect(power.held == [display])
+        #expect(stim.endsAt == nil && stim.resumption == nil)
+        #expect(stim.cards[0].isOn && stim.cards[0].options.isEmpty)
+        power.failRelease = nil
+        try await stim.shutdown()
+        #expect(power.held.isEmpty && power.released.sorted() == held.sorted())
     }
 
     /// An update restarts Console; Stim is on again after it, with the same time left.
@@ -267,10 +319,8 @@ struct StimTests {
         await stim.select(.plus, for: .seconds(600))
         let deadline = stim.endsAt
         let system = try #require(power.types.first { $0.value == kIOPMAssertionTypePreventUserIdleSystemSleep }?.key)
-        guard case .toggle(let display) = stim.settings[0] else { Issue.record("Missing display setting"); return }
-        #expect(display.isOn)
-        display.toggle()
-        try await settle { !stim.display.isOn }
+        #expect(stim.display.isOn)
+        try await letDisplaySleep(stim)
         #expect(power.held == [system])
         #expect(stim.session?.keepDisplayAwake == false)
         #expect(helper.isRunning && stim.endsAt == deadline)
@@ -401,6 +451,82 @@ struct StimTests {
         await system.refresh()
         #expect(system.notices.first?.text == "caffeinate is keeping your Mac awake")
         #expect(!system.cards[0].isOn)
+    }
+
+    private func letDisplaySleep(_ stim: Stim) async throws {
+        guard case .toggle(let display) = stim.settings[0] else { Issue.record("Missing display setting"); return }
+        display.toggle()
+        try await settle { !stim.display.isOn }
+    }
+
+    @Test func anotherDisplayHoldDoesNotBlockASystemOnlySession() async throws {
+        let stim = stim(elsewhere: Elsewhere(display: .init(pid: .max, name: "Player")))
+        await stim.refresh()
+        try await letDisplaySleep(stim)
+        #expect(!stim.cards[0].isOn)
+        stim.cards[0].toggle()
+        try await settle { stim.mode == .stim }
+        #expect(Array(power.types.values) == [kIOPMAssertionTypePreventUserIdleSystemSleep])
+        #expect(stim.notices.first?.text == "Player is keeping the display awake")
+        stim.cards[0].toggle()
+        try await settle { stim.isIdle }
+        #expect(power.held.isEmpty)
+    }
+
+    @Test(arguments: ["crdownload", "part", "download"])
+    func aSelectedPartialDownloadCanPauseUntilRenamed(suffix: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let partial = root.appending(path: "video.\(suffix)")
+        if suffix == "download" {
+            try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: false)
+            try Data([1]).write(to: partial.appending(path: "video"))
+        } else {
+            try Data([1]).write(to: partial)
+        }
+        let stim = stim()
+        try await letDisplaySleep(stim)
+        await stim.select(.stim, end: .transferComplete([partial]))
+        try await Task.sleep(for: .milliseconds(550))
+        #expect(stim.cards[0].detail == "Watching downloads")
+        #expect(Array(power.types.values) == [kIOPMAssertionTypePreventUserIdleSystemSleep])
+        try FileManager.default.moveItem(at: partial, to: root.appending(path: "video"))
+        try await settle { stim.isIdle }
+        #expect(stim.error == nil && power.held.isEmpty)
+    }
+
+    @Test func aForgottenPartialInsideAFolderDoesNotKeepItAwake() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data([1]).write(to: root.appending(path: "old.part"))
+        let stim = stim()
+        await stim.select(.stim, end: .transferComplete([root]))
+        try await settle { stim.isIdle }
+        #expect(stim.error == nil && power.held.isEmpty)
+    }
+
+    @Test func cancellingADownloadAndQuittingAnAppSessionReleaseEachHoldOnce() async throws {
+        let partial = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).part")
+        try Data([1]).write(to: partial)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        let stim = stim()
+        await stim.select(.stim, end: .transferComplete([partial]))
+        let download = power.held
+        stim.cards[0].toggle()
+        try await settle { stim.isIdle }
+        #expect(power.held.isEmpty && power.released.sorted() == download.sorted())
+
+        power.apps = ["test.editor"]
+        await stim.select(.stim, end: .applicationExit(bundleID: "test.editor", name: "Editor"))
+        let editor = power.held
+        #expect(editor.count == 2)
+        try await stim.shutdown()
+        power.apps = []
+        stim.applicationsChanged()
+        #expect(stim.isIdle && power.held.isEmpty)
+        #expect(power.released.sorted() == download.union(editor).sorted())
     }
 
     @Test func transferWaitsForAllSelectedDestinationsToGoQuiet() async throws {

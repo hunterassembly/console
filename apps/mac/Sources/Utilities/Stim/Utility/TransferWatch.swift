@@ -15,7 +15,10 @@ struct TransferWatch: Sendable {
 
     @concurrent
     func waitForIdle(_ urls: [URL]) async throws {
+        try Task.checkCancellation()
         let clock = ContinuousClock()
+        // Only explicit picks count. A forgotten partial file in Downloads mustn't keep a folder watch alive.
+        let partials = urls.filter { ["crdownload", "download", "part"].contains($0.pathExtension.lowercased()) }
         // A file reference follows a partial download through a rename. Also keep the original path
         // for transfers which replace the destination with a new file at the same name.
         let references = urls.compactMap { ($0 as NSURL).fileReferenceURL() as NSURL? }
@@ -31,7 +34,8 @@ struct TransferWatch: Sendable {
                 previous = current
                 changed = clock.now
             } else if clock.now - changed >= idle {
-                return
+                // A browser may pause without writing for minutes. Its temporary name survives until it finishes.
+                if !partials.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) { return }
             }
         }
     }
