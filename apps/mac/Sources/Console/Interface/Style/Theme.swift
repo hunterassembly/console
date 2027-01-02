@@ -267,6 +267,7 @@ enum Theme {
         static let step = geist("Geist", size: 18, weight: 500)
         /// Live numbers: monospaced so digits don't shift as they change.
         static let value = geist("Geist Mono", size: 12, weight: 400)
+        @MainActor static let countdown = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         /// A reading in Dot. It has one weight.
         static let number = Font(NSFont(name: "GeistPixel-Circle", size: 32) ?? .systemFont(ofSize: 32))
         static let key = Font.system(size: 11, weight: .medium)

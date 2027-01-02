@@ -31,8 +31,9 @@ struct CardTile: View {
         .background { if let video = card.video { CardPlace(video: video) } }
         .disabled(card.isBusy)
         .contextMenu {
-            ForEach(card.options.indices, id: \.self) { index in
-                Button(card.options[index].title, action: card.options[index].perform)
+            actions(card.options)
+            if let group = card.optionGroup {
+                Section(group.title) { actions(group.choices()) }
             }
         }
         .onHover { hovering = $0 }
@@ -58,6 +59,12 @@ struct CardTile: View {
             if let video = card.video {
                 ForEach(Ratio.allCases, id: \.self) { ratio in Button(ratio.name) { video.ratio = ratio } }
             }
+        }
+    }
+
+    private func actions(_ choices: [Action]) -> some View {
+        ForEach(choices.indices, id: \.self) { index in
+            Button(choices[index].title, action: choices[index].perform)
         }
     }
 

@@ -1,10 +1,10 @@
 import Foundation
 import IOKit.ps
 
-/// Watches the power source so Stim+ can end before a closed Mac runs out of charge.
+/// Watches the power source so Stim can end before a Mac runs out of charge.
 @MainActor
 final class Battery {
-    static let floor = 10
+    static let defaultCutoff = 10
     var onChange: (() -> Void)?
 
     init() {

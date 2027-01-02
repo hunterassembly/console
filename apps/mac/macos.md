@@ -43,6 +43,15 @@ Behavior we learned the hard way. Read the part you're changing, and add what yo
 - **Both sides check the other's signature:** same team, exact identifier. Only on or off crosses between them
 - **Off means confirmed.** If the helper can't be reached, the power manager's `SleepDisabled` flag decides
 
+Right-click Stim or Stim+ to choose a timer, a running app or **Until downloads finish…**. Turn off **Keep display awake** in Settings under Power to let the display sleep during any session. The [Power controls](../../assets/stim.png) show a timed session above its settings. The menu bar countdown is optional.
+
+- **System sleep and display sleep are separate.** Keep the system assertion throughout a session. Add or release just the display assertion as the preference changes
+- **An app can have several instances.** Observe the running apps by bundle identifier until the last instance quits
+- **Watch the destination.** Directory changes alone miss writes to open files. Every five seconds, compare file sizes, modification dates and identities under the selected paths. Ordinary files and folders need a minute without changes, so a long pause can end the session. Pick a specific folder to avoid unrelated writes and large scans
+- **Pick a browser download directly** to wait through longer pauses. A selected `.download`, `.crdownload` or `.part` must also be renamed or removed. If the browser leaves it behind, switch Stim off. Old partial files inside a selected folder don't block completion
+- **Stop waits for any pending helper start.** Release both local assertions even if helper recovery fails. Keep failed releases available to retry and block quit until sleep is restored
+- **Both modes stop at the battery cutoff** while discharging. The default is 10%
+
 ## Protection Override
 
 - **There are two indicators:** a Live Activity, and a menu bar icon macOS falls back to when that's hidden
